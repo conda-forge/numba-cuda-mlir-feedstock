@@ -77,11 +77,18 @@ echo ==============================================================
 set "DIST_COMPONENTS="
 call :configure_llvm
 if errorlevel 1 exit /b 1
-set /p DIST_COMPONENTS=<"%BUILD_ROOT%\numba_cuda_mlir_distribution_components.txt"
+:: Not `set /p`, which stops at 1023 characters. The list is ~3.2 KB and the
+:: truncation lands mid-token, so cmake fails with "Specified distribution
+:: component 'MLIRAffin' doesn't have an install target" rather than anything
+:: that names the real problem. `for /f` reads up to cmd's 8191-character line
+:: limit; the length check below catches the day that stops being enough.
+for /f "usebackq delims=" %%L in ("%BUILD_ROOT%\numba_cuda_mlir_distribution_components.txt") do set "DIST_COMPONENTS=%%L"
 if not defined DIST_COMPONENTS (
   echo ERROR: cext/mlir-python did not write numba_cuda_mlir_distribution_components.txt
   exit /b 1
 )
+"%PYTHON%" -c "import pathlib,sys; n=len(pathlib.Path(sys.argv[1]).read_text().strip()); sys.exit(0 if n<8000 else print(f'component list is {n} chars, too long for cmd') or 1)" "%BUILD_ROOT%\numba_cuda_mlir_distribution_components.txt"
+if errorlevel 1 exit /b 1
 call :configure_llvm
 if errorlevel 1 exit /b 1
 
