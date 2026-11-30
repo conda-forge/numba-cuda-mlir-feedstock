@@ -38,9 +38,6 @@ echo Building with PARALLEL=%PARALLEL% compile jobs
 set "BUILD_ROOT=%SRC_DIR%\_llvm_build"
 set "LLVM_MODERN_SRC=%SRC_DIR%\llvm-modern-src"
 set "LLVM_MODERN_INSTALL=%SRC_DIR%\llvm-modern-install"
-set "MLIR_PKG=%LLVM_MODERN_INSTALL%\python_packages\numba_cuda_mlir_mlir\numba_cuda_mlir\_mlir"
-set "MLIR_LIBS=%MLIR_PKG%\_mlir_libs"
-set "BRIDGE_BUILD=%BUILD_ROOT%\mlir-modern-to-nvvm"
 set "LLVM_C_OUT=%SRC_DIR%\llvm-c-install"
 
 :: sccache speeds up local rebuilds; skip it in CI (cold cache, and its daemon holds
@@ -80,9 +77,9 @@ cmake -G Ninja ^
   -DCMAKE_CXX_COMPILER=cl ^
   %LAUNCHER_ARGS% ^
   -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL ^
-  -DLLVM_USE_CRT_RELEASE=MD ^
   -DLLVM_ENABLE_PROJECTS=mlir ^
-  -DLLVM_TARGETS_TO_BUILD=NVPTX ^
+  -DLLVM_TARGETS_TO_BUILD="NVPTX;Native" ^
+  -DMLIR_ENABLE_EXECUTION_ENGINE=ON ^
   -DBUILD_SHARED_LIBS=OFF ^
   -DLLVM_ENABLE_PIC=ON ^
   -DLLVM_BUILD_TOOLS=OFF ^
@@ -93,10 +90,13 @@ cmake -G Ninja ^
   -DLLVM_ENABLE_ZLIB=OFF ^
   -DLLVM_ENABLE_ZSTD=OFF ^
   -DMLIR_ENABLE_BINDINGS_PYTHON=ON ^
+  -DMLIR_PYTHON_PACKAGE_PREFIX="numba_cuda_mlir._mlir" ^
   -DCMAKE_CXX_FLAGS="-DMLIR_PYTHON_PACKAGE_PREFIX=numba_cuda_mlir._mlir. -DMLIR_USE_FALLBACK_TYPE_IDS=1" ^
   -DMLIR_BINDINGS_PYTHON_INSTALL_PREFIX="python_packages/numba_cuda_mlir_mlir/numba_cuda_mlir/_mlir" ^
   -DMLIR_BINDINGS_PYTHON_NB_DOMAIN=numba_cuda_mlir ^
   -DMLIR_PYTHON_STUBGEN_ENABLED=OFF ^
+  -DLLVM_EXTERNAL_PROJECTS=numba_cuda_mlir_python ^
+  -DLLVM_EXTERNAL_NUMBA_CUDA_MLIR_PYTHON_SOURCE_DIR="%SRC_DIR%\src\cext\mlir-python" ^
   -DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON ^
   -DPython_ROOT_DIR="%PREFIX%" ^
   -DPython_EXECUTABLE="%PYTHON%" ^
@@ -112,32 +112,6 @@ if errorlevel 1 exit /b 1
 cmake --install "%BUILD_ROOT%"
 if errorlevel 1 exit /b 1
 if "%CI%"=="" sccache --show-stats
-
-echo ==============================================================
-echo Step 1b: Stage MLIR Python bindings into the install tree
-echo ==============================================================
-"%PYTHON%" "%RECIPE_DIR%\stage_mlir_bindings.py" --build-root "%BUILD_ROOT%" --install-root "%LLVM_MODERN_INSTALL%"
-if errorlevel 1 exit /b 1
-
-echo ==============================================================
-echo Step 1c: Modern-to-NVVM bridge (MLIRModernToNVVM)
-echo ==============================================================
-cmake -G Ninja ^
-  -S "%SRC_DIR%\src\cext\mlir-modern" ^
-  -B "%BRIDGE_BUILD%" ^
-  -DCMAKE_BUILD_TYPE=Release ^
-  -DCMAKE_PREFIX_PATH="%LLVM_MODERN_INSTALL%" ^
-  -DMLIR_DIR="%LLVM_MODERN_INSTALL%\lib\cmake\mlir" ^
-  -DLLVM_DIR="%LLVM_MODERN_INSTALL%\lib\cmake\llvm" ^
-  -DCMAKE_C_COMPILER=cl ^
-  -DCMAKE_CXX_COMPILER=cl ^
-  %LAUNCHER_ARGS% ^
-  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
-if errorlevel 1 exit /b 1
-cmake --build "%BRIDGE_BUILD%" --target MLIRModernToNVVM MLIRModernToNVVMSmoke -j %PARALLEL%
-if errorlevel 1 exit /b 1
-for %%E in (dll lib) do for /f "delims=" %%F in ('dir /b /s "%BRIDGE_BUILD%\MLIRModernToNVVM.%%E" 2^>nul') do copy /y "%%F" "%MLIR_LIBS%\" >nul
-if not exist "%MLIR_LIBS%\MLIRModernToNVVM.dll" (echo ERROR: MLIRModernToNVVM.dll was not produced & exit /b 1)
 
 if defined WIN_ARM64 goto skip_llvm7
 echo ==============================================================

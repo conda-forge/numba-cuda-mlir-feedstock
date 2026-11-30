@@ -44,13 +44,12 @@ build:
       - if: unix
         then:
           - '*/libLLVM-7.so'
-          - '*/libMLIRPythonCAPI.so'
+          - '*/libMLIRPythonCAPI-numba_cuda_mlir.so'
           - '*/libMLIRPythonSupport-numba_cuda_mlir.so'
       - if: win
         then:
           - '**/LLVM-C.dll'
-          - '**/MLIRPythonCAPI.dll'
-          - '**/MLIRModernToNVVM.dll'
+          - '**/MLIRPythonCAPI-numba_cuda_mlir.dll'
           - '**/MLIRPythonSupport-numba_cuda_mlir.dll'
           - '**/nanobind-numba_cuda_mlir.dll'
 
@@ -122,14 +121,19 @@ tests:
       pip_check: true
   - script:
       - python -c "import numba_cuda_mlir; from numba_cuda_mlir import cuda"
+      # Ask the package which CAPI library it will dlopen and assert that it is
+      # the one we installed. A hardcoded name cannot catch a rename, and the
+      # path is only computed (os.path.join) at import time, so a mismatch
+      # otherwise stays silent until the first kernel compile.
+      - python -c "import os; from numba_cuda_mlir.lowering_utilities import llvm_utils as U; assert os.path.exists(U.MLIR_CAPI_LIB_PATH), U.MLIR_CAPI_LIB_PATH"
       # Confirm the bundled native libraries are present and located.
       - if: linux
         then:
-          - python -c "import numba_cuda_mlir._mlir._mlir_libs as L, os; assert os.path.exists(os.path.join(os.path.dirname(L.__file__), 'libMLIRPythonCAPI.so'))"
+          - python -c "import numba_cuda_mlir._mlir._mlir_libs as L, os; assert os.path.exists(os.path.join(os.path.dirname(L.__file__), 'libMLIRPythonCAPI-numba_cuda_mlir.so'))"
           - python -c "import numba_cuda_mlir, os; assert os.path.exists(os.path.join(os.path.dirname(numba_cuda_mlir.__file__), 'lib', 'libLLVM-7.so'))"
       - if: win
         then:
-          - python -c "import numba_cuda_mlir._mlir._mlir_libs as L, os; assert os.path.exists(os.path.join(os.path.dirname(L.__file__), 'MLIRPythonCAPI.dll'))"
+          - python -c "import numba_cuda_mlir._mlir._mlir_libs as L, os; assert os.path.exists(os.path.join(os.path.dirname(L.__file__), 'MLIRPythonCAPI-numba_cuda_mlir.dll'))"
       # Not on win-arm64, which carries no LLVM 7 (see the host section).
           - if: not arm64
             then:
