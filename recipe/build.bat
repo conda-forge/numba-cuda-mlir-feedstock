@@ -99,11 +99,13 @@ if errorlevel 1 exit /b 1
 if "%CI%"=="" sccache --show-stats
 
 :: One aggregate must ship. A second carries its own copy of every dialect.
-set "CAPI_COUNT=0"
-for /f %%N in ('dir /b "%MLIR_LIBS%\*MLIRPythonCAPI*.dll" 2^>nul ^| find /c /v ""') do set "CAPI_COUNT=%%N"
-if not "%CAPI_COUNT%"=="1" (
-  echo ERROR: expected exactly 1 MLIRPythonCAPI DLL in %MLIR_LIBS%, found %CAPI_COUNT%
-  dir /b "%MLIR_LIBS%\*MLIRPythonCAPI*.dll"
+:: Counted in Python rather than with `dir | find /c /v ""`: the build
+:: environment installs m2-findutils, so `find` on PATH is GNU find, which reads
+:: /c and /v as paths instead of options. MSYS maps /c to C:\, so that pipeline
+:: recursively walks the drive and never returns.
+"%PYTHON%" -c "import glob,os,sys; found=glob.glob(os.path.join(sys.argv[1],'*MLIRPythonCAPI*.dll')); print(*found or ['none'],sep='\n'); sys.exit(len(found)!=1)" "%MLIR_LIBS%"
+if errorlevel 1 (
+  echo ERROR: expected exactly 1 MLIRPythonCAPI DLL in %MLIR_LIBS%
   exit /b 1
 )
 
