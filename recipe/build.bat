@@ -74,10 +74,6 @@ echo ==============================================================
 :: into the same MLIR_BINDINGS_PYTHON_INSTALL_PREFIX, and two aggregates each
 :: carrying affine::AffineDialect abort the first Context with "Trying to
 :: register different dialects for the same namespace". build.sh does the same.
-:: The list runs to a few kilobytes and cmd caps a command line at 8191
-:: characters after expansion, which leaves roughly 6 KB of headroom on this
-:: cmake line. A cache script reads the file in CMake instead, so neither the
-:: list nor the paths around it have to fit.
 set "DIST_ARGS=-DLLVM_DISTRIBUTION_COMPONENTS="
 call :configure_llvm
 if errorlevel 1 exit /b 1
@@ -96,10 +92,8 @@ if errorlevel 1 exit /b 1
 if "%CI%"=="" sccache --show-stats
 
 :: One aggregate must ship. A second carries its own copy of every dialect.
-:: Counted in Python rather than with `dir | find /c /v ""`: the build
-:: environment installs m2-findutils, so `find` on PATH is GNU find, which reads
-:: /c and /v as paths instead of options. MSYS maps /c to C:\, so that pipeline
-:: recursively walks the drive and never returns.
+:: Counted in Python, not `dir | find`: on conda-forge CI, m2-findutils from the
+:: base env puts GNU find ahead of find.exe, and it walks the whole drive.
 "%PYTHON%" -c "import glob,os,sys; found=glob.glob(os.path.join(sys.argv[1],'*MLIRPythonCAPI*.dll')); print(*found or ['none'],sep='\n'); sys.exit(len(found)!=1)" "%MLIR_LIBS%"
 if errorlevel 1 (
   echo ERROR: expected exactly 1 MLIRPythonCAPI DLL in %MLIR_LIBS%

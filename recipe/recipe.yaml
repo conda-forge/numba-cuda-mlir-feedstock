@@ -109,9 +109,6 @@ requirements:
     - cuda-nvvm-tools
     - cuda-bindings >=12.9.1,<14.0.0
     - cuda-core >=0.5.1,<2.0.0
-    # Imported directly by descriptor.py, cuda_paths.py and the cudadrv
-    # modules. cuda-core happens to pull it in, which is why nothing has
-    # noticed, but that does not enforce the floor the package declares.
     - cuda-pathfinder >=1.8.3,<2.0
     # win bundles LLVM-C.dll inside the wheel, so no runtime LLVM dep there.
     - if: unix
@@ -123,7 +120,9 @@ tests:
         - numba_cuda_mlir
         - numba_cuda_mlir._mlir.ir
         # Built only because this recipe enables MLIR_ENABLE_EXECUTION_ENGINE
-        # and a Native target; nothing else here would notice losing it.
+        # and a Native target. The host JIT test below reaches it too, but
+        # execution.py imports it under try/except, so losing it would surface
+        # as a failure at call time rather than a missing module.
         - numba_cuda_mlir._mlir.execution_engine
       pip_check: true
   - script:
