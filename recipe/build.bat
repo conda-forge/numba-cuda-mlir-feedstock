@@ -74,21 +74,18 @@ echo ==============================================================
 :: into the same MLIR_BINDINGS_PYTHON_INSTALL_PREFIX, and two aggregates each
 :: carrying affine::AffineDialect abort the first Context with "Trying to
 :: register different dialects for the same namespace". build.sh does the same.
-set "DIST_COMPONENTS="
+:: The list runs to a few kilobytes and cmd caps a command line at 8191
+:: characters after expansion, which leaves roughly 6 KB of headroom on this
+:: cmake line. A cache script reads the file in CMake instead, so neither the
+:: list nor the paths around it have to fit.
+set "DIST_ARGS=-DLLVM_DISTRIBUTION_COMPONENTS="
 call :configure_llvm
 if errorlevel 1 exit /b 1
-:: Not `set /p`, which stops at 1023 characters. The list is ~3.2 KB and the
-:: truncation lands mid-token, so cmake fails with "Specified distribution
-:: component 'MLIRAffin' doesn't have an install target" rather than anything
-:: that names the real problem. `for /f` reads up to cmd's 8191-character line
-:: limit; the length check below catches the day that stops being enough.
-for /f "usebackq delims=" %%L in ("%BUILD_ROOT%\numba_cuda_mlir_distribution_components.txt") do set "DIST_COMPONENTS=%%L"
-if not defined DIST_COMPONENTS (
+if not exist "%BUILD_ROOT%\numba_cuda_mlir_distribution_components.txt" (
   echo ERROR: cext/mlir-python did not write numba_cuda_mlir_distribution_components.txt
   exit /b 1
 )
-"%PYTHON%" -c "import pathlib,sys; n=len(pathlib.Path(sys.argv[1]).read_text().strip()); sys.exit(0 if n<8000 else print(f'component list is {n} chars, too long for cmd') or 1)" "%BUILD_ROOT%\numba_cuda_mlir_distribution_components.txt"
-if errorlevel 1 exit /b 1
+set DIST_ARGS=-C "%RECIPE_DIR%\distribution_components.cmake"
 call :configure_llvm
 if errorlevel 1 exit /b 1
 
@@ -144,9 +141,9 @@ sccache --stop-server >nul 2>nul
 exit /b 0
 
 :: Configure the LLVM build. Called twice: once to let cext/mlir-python write
-:: the distribution component list, then again with DIST_COMPONENTS set so the
-:: build and install are restricted to it. build.sh replays its cmake_args
-:: array for the same reason.
+:: the distribution component list, then again with DIST_ARGS pointing at the
+:: cache script that reads it, so the build and install are restricted to it.
+:: build.sh replays its cmake_args array for the same reason.
 :configure_llvm
 cmake -G Ninja ^
   -S "%LLVM_MODERN_SRC%\llvm" ^
@@ -178,7 +175,7 @@ cmake -G Ninja ^
   -DLLVM_EXTERNAL_PROJECTS=numba_cuda_mlir_python ^
   -DLLVM_EXTERNAL_NUMBA_CUDA_MLIR_PYTHON_SOURCE_DIR="%SRC_DIR%\src\cext\mlir-python" ^
   -DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON ^
-  -DLLVM_DISTRIBUTION_COMPONENTS="%DIST_COMPONENTS%" ^
+  %DIST_ARGS% ^
   -DPython_ROOT_DIR="%PREFIX%" ^
   -DPython_EXECUTABLE="%PYTHON%" ^
   -DPython_FIND_REGISTRY=NEVER ^
