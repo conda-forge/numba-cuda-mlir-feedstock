@@ -109,6 +109,10 @@ requirements:
     - cuda-nvvm-tools
     - cuda-bindings >=12.9.1,<14.0.0
     - cuda-core >=0.5.1,<2.0.0
+    # Imported directly by descriptor.py, cuda_paths.py and the cudadrv
+    # modules. cuda-core happens to pull it in, which is why nothing has
+    # noticed, but that does not enforce the floor the package declares.
+    - cuda-pathfinder >=1.8.3,<2.0
     # win bundles LLVM-C.dll inside the wheel, so no runtime LLVM dep there.
     - if: unix
       then: libllvm7.1
