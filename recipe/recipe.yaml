@@ -142,7 +142,8 @@ tests:
       # One full compile end to end. The host JIT is the only path that runs
       # without a GPU or a driver: compile_ptx queries the device even when cc
       # is given, so it fails at cuInit here.
-      - python -c "from numba_cuda_mlir.experimental.host import host_jit; assert host_jit(lambda a, b: a * b + 1)(6, 7) == 43"
+      # Single-quoted: the lambda's "b: " would otherwise read as a mapping.
+      - 'python -c "from numba_cuda_mlir.experimental.host import host_jit; assert host_jit(lambda a, b: a * b + 1)(6, 7) == 43"'
       # Confirm the bundled LLVM 7 library is present and located.
       - if: linux
         then:
