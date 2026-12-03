@@ -43,7 +43,10 @@ cmake_args=(
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_INSTALL_PREFIX="${LLVM_MODERN_INSTALL}"
     -DLLVM_ENABLE_PROJECTS=mlir
-    -DLLVM_TARGETS_TO_BUILD=NVPTX
+    # Native accompanies NVPTX because the Python package declares
+    # MLIRPythonSources.ExecutionEngine (see cext/mlir-python/CMakeLists.txt).
+    -DLLVM_TARGETS_TO_BUILD="NVPTX;Native"
+    -DMLIR_ENABLE_EXECUTION_ENGINE=ON
     -DLLVM_BUILD_TOOLS=OFF
     -DLLVM_BUILD_EXAMPLES=OFF
     -DLLVM_INCLUDE_TESTS=OFF
@@ -52,10 +55,18 @@ cmake_args=(
     -DLLVM_ENABLE_ZLIB=OFF
     -DLLVM_ENABLE_ZSTD=OFF
     -DMLIR_ENABLE_BINDINGS_PYTHON=ON
+    -DMLIR_PYTHON_PACKAGE_PREFIX="numba_cuda_mlir._mlir"
     -DCMAKE_CXX_FLAGS="-DMLIR_PYTHON_PACKAGE_PREFIX=numba_cuda_mlir._mlir."
     -DMLIR_BINDINGS_PYTHON_INSTALL_PREFIX="python_packages/numba_cuda_mlir_mlir/numba_cuda_mlir/_mlir"
     -DMLIR_BINDINGS_PYTHON_NB_DOMAIN=numba_cuda_mlir
+    -DMLIR_PYTHON_STUBGEN_ENABLED=OFF
     -DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON
+    # Build the MLIR Python package from cext/mlir-python, which ships only the
+    # dialects numba-cuda-mlir uses and names the CAPI library
+    # MLIRPythonCAPI-numba_cuda_mlir -- the name setup.py links against and
+    # llvm_utils.py loads at runtime.
+    -DLLVM_EXTERNAL_PROJECTS=numba_cuda_mlir_python
+    -DLLVM_EXTERNAL_NUMBA_CUDA_MLIR_PYTHON_SOURCE_DIR="${SRC_DIR}/src/cext/mlir-python"
     # MLIR (MLIRDetectPythonEnv.cmake) and the numba wheel each run find_package(Python3)
     # *and* an unversioned find_package(Python) (nanobind looks for Python_, not Python3_).
     # A free-threaded conda env ships only python3.14t (no python3.14), so an unpinned
@@ -83,9 +94,16 @@ if [[ "$("${PYTHON}" -c 'import sysconfig; print(sysconfig.get_config_var("ABIFL
     export Python_FIND_ABI="${freethread_abi}"
 fi
 
-cmake "${cmake_args[@]}"
-cmake --build "${BUILD_ROOT}" -j "${PARALLEL}"
-cmake --install "${BUILD_ROOT}"
+# Build and install only the distribution components: our Python package plus
+# the libraries cext/ links. The first configure, unrestricted, writes that
+# list; the second restricts the build and the exported CMake package to it.
+cmake "${cmake_args[@]}" -DLLVM_DISTRIBUTION_COMPONENTS=
+distribution_components="$(cat "${BUILD_ROOT}/numba_cuda_mlir_distribution_components.txt")"
+cmake "${cmake_args[@]}" -DLLVM_DISTRIBUTION_COMPONENTS="${distribution_components}"
+
+# Stripping removes the static symbol table, which accounts for ~70 MB on the
+# Linux CAPI library alone. LLVM is built without -g, so there is no DWARF.
+cmake --build "${BUILD_ROOT}" --target install-distribution-stripped -j "${PARALLEL}"
 [ -z "${CI:-}" ] && sccache --show-stats
 
 echo "=============================================================="

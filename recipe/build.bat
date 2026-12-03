@@ -6,10 +6,8 @@ setlocal enableextensions
 :: Windows analog of build.sh. Two steps, same as Linux:
 ::   1. build modern LLVM/MLIR + Python bindings from source (MSVC, /MD, static)
 ::   2. pip install the numba_cuda_mlir wheel
-:: plus two Windows-only steps Linux does not need:
-::   1b/1c. stage the MLIR bindings + build the modern->NVVM bridge (cmake --install
-::          does not lay these out under the custom prefix on Windows)
-::   2b.    synthesize LLVM-C.dll from conda llvmdev's static LLVM 7 libs, because
+:: plus one Windows-only step Linux does not need:
+::   1b.    synthesize LLVM-C.dll from conda llvmdev's static LLVM 7 libs, because
 ::          LLVM 7 cannot build LLVM-C.dll on Windows itself. This is the Windows
 ::          equivalent of Linux's libLLVM-7.so (which comes prebuilt from libllvm7.1).
 
@@ -38,9 +36,7 @@ echo Building with PARALLEL=%PARALLEL% compile jobs
 set "BUILD_ROOT=%SRC_DIR%\_llvm_build"
 set "LLVM_MODERN_SRC=%SRC_DIR%\llvm-modern-src"
 set "LLVM_MODERN_INSTALL=%SRC_DIR%\llvm-modern-install"
-set "MLIR_PKG=%LLVM_MODERN_INSTALL%\python_packages\numba_cuda_mlir_mlir\numba_cuda_mlir\_mlir"
-set "MLIR_LIBS=%MLIR_PKG%\_mlir_libs"
-set "BRIDGE_BUILD=%BUILD_ROOT%\mlir-modern-to-nvvm"
+set "MLIR_LIBS=%LLVM_MODERN_INSTALL%\python_packages\numba_cuda_mlir_mlir\numba_cuda_mlir\_mlir\_mlir_libs"
 set "LLVM_C_OUT=%SRC_DIR%\llvm-c-install"
 
 :: sccache speeds up local rebuilds; skip it in CI (cold cache, and its daemon holds
@@ -71,73 +67,38 @@ if "%FT%"=="t" (
 echo ==============================================================
 echo Step 1/3: Modern LLVM/MLIR + Python bindings
 echo ==============================================================
-cmake -G Ninja ^
-  -S "%LLVM_MODERN_SRC%\llvm" ^
-  -B "%BUILD_ROOT%" ^
-  -DCMAKE_BUILD_TYPE=Release ^
-  -DCMAKE_INSTALL_PREFIX="%LLVM_MODERN_INSTALL%" ^
-  -DCMAKE_C_COMPILER=cl ^
-  -DCMAKE_CXX_COMPILER=cl ^
-  %LAUNCHER_ARGS% ^
-  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL ^
-  -DLLVM_USE_CRT_RELEASE=MD ^
-  -DLLVM_ENABLE_PROJECTS=mlir ^
-  -DLLVM_TARGETS_TO_BUILD=NVPTX ^
-  -DBUILD_SHARED_LIBS=OFF ^
-  -DLLVM_ENABLE_PIC=ON ^
-  -DLLVM_BUILD_TOOLS=OFF ^
-  -DLLVM_BUILD_EXAMPLES=OFF ^
-  -DLLVM_INCLUDE_TESTS=OFF ^
-  -DLLVM_INCLUDE_BENCHMARKS=OFF ^
-  -DLLVM_INCLUDE_DOCS=OFF ^
-  -DLLVM_ENABLE_ZLIB=OFF ^
-  -DLLVM_ENABLE_ZSTD=OFF ^
-  -DMLIR_ENABLE_BINDINGS_PYTHON=ON ^
-  -DCMAKE_CXX_FLAGS="-DMLIR_PYTHON_PACKAGE_PREFIX=numba_cuda_mlir._mlir. -DMLIR_USE_FALLBACK_TYPE_IDS=1" ^
-  -DMLIR_BINDINGS_PYTHON_INSTALL_PREFIX="python_packages/numba_cuda_mlir_mlir/numba_cuda_mlir/_mlir" ^
-  -DMLIR_BINDINGS_PYTHON_NB_DOMAIN=numba_cuda_mlir ^
-  -DMLIR_PYTHON_STUBGEN_ENABLED=OFF ^
-  -DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON ^
-  -DPython_ROOT_DIR="%PREFIX%" ^
-  -DPython_EXECUTABLE="%PYTHON%" ^
-  -DPython_FIND_REGISTRY=NEVER ^
-  -DPython3_ROOT_DIR="%PREFIX%" ^
-  -DPython3_EXECUTABLE="%PYTHON%" ^
-  -DPython3_FIND_REGISTRY=NEVER ^
-  %FIND_ABI_ARGS%
+:: Build and install only the distribution components: our Python package plus
+:: the libraries cext/ links. The first configure, unrestricted, writes that
+:: list; the second restricts the build and the exported CMake package to it.
+:: Without the restriction mlir/python's own package is built and installed
+:: into the same MLIR_BINDINGS_PYTHON_INSTALL_PREFIX, and two aggregates each
+:: carrying affine::AffineDialect abort the first Context with "Trying to
+:: register different dialects for the same namespace". build.sh does the same.
+set "DIST_ARGS=-DLLVM_DISTRIBUTION_COMPONENTS="
+call :configure_llvm
+if errorlevel 1 exit /b 1
+if not exist "%BUILD_ROOT%\numba_cuda_mlir_distribution_components.txt" (
+  echo ERROR: cext/mlir-python did not write numba_cuda_mlir_distribution_components.txt
+  exit /b 1
+)
+set DIST_ARGS=-C "%RECIPE_DIR%\distribution_components.cmake"
+call :configure_llvm
 if errorlevel 1 exit /b 1
 
-cmake --build "%BUILD_ROOT%" -j %PARALLEL%
-if errorlevel 1 exit /b 1
-cmake --install "%BUILD_ROOT%"
+:: Stripping is a no-op for MSVC, but the target name is what carries the
+:: component restriction; a plain cmake --install would install everything.
+cmake --build "%BUILD_ROOT%" --target install-distribution-stripped -j %PARALLEL%
 if errorlevel 1 exit /b 1
 if "%CI%"=="" sccache --show-stats
 
-echo ==============================================================
-echo Step 1b: Stage MLIR Python bindings into the install tree
-echo ==============================================================
-"%PYTHON%" "%RECIPE_DIR%\stage_mlir_bindings.py" --build-root "%BUILD_ROOT%" --install-root "%LLVM_MODERN_INSTALL%"
-if errorlevel 1 exit /b 1
-
-echo ==============================================================
-echo Step 1c: Modern-to-NVVM bridge (MLIRModernToNVVM)
-echo ==============================================================
-cmake -G Ninja ^
-  -S "%SRC_DIR%\src\cext\mlir-modern" ^
-  -B "%BRIDGE_BUILD%" ^
-  -DCMAKE_BUILD_TYPE=Release ^
-  -DCMAKE_PREFIX_PATH="%LLVM_MODERN_INSTALL%" ^
-  -DMLIR_DIR="%LLVM_MODERN_INSTALL%\lib\cmake\mlir" ^
-  -DLLVM_DIR="%LLVM_MODERN_INSTALL%\lib\cmake\llvm" ^
-  -DCMAKE_C_COMPILER=cl ^
-  -DCMAKE_CXX_COMPILER=cl ^
-  %LAUNCHER_ARGS% ^
-  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
-if errorlevel 1 exit /b 1
-cmake --build "%BRIDGE_BUILD%" --target MLIRModernToNVVM MLIRModernToNVVMSmoke -j %PARALLEL%
-if errorlevel 1 exit /b 1
-for %%E in (dll lib) do for /f "delims=" %%F in ('dir /b /s "%BRIDGE_BUILD%\MLIRModernToNVVM.%%E" 2^>nul') do copy /y "%%F" "%MLIR_LIBS%\" >nul
-if not exist "%MLIR_LIBS%\MLIRModernToNVVM.dll" (echo ERROR: MLIRModernToNVVM.dll was not produced & exit /b 1)
+:: One aggregate must ship. A second carries its own copy of every dialect.
+:: Counted in Python, not `dir | find`: on conda-forge CI, m2-findutils from the
+:: base env puts GNU find ahead of find.exe, and it walks the whole drive.
+"%PYTHON%" -c "import glob,os,sys; found=glob.glob(os.path.join(sys.argv[1],'*MLIRPythonCAPI*.dll')); print(*found or ['none'],sep='\n'); sys.exit(len(found)!=1)" "%MLIR_LIBS%"
+if errorlevel 1 (
+  echo ERROR: expected exactly 1 MLIRPythonCAPI DLL in %MLIR_LIBS%
+  exit /b 1
+)
 
 if defined WIN_ARM64 goto skip_llvm7
 echo ==============================================================
@@ -172,3 +133,48 @@ echo === Windows build complete ===
 :: Unconditional and exit /b 0 so a missing server never fails the build.
 sccache --stop-server >nul 2>nul
 exit /b 0
+
+:: Configure the LLVM build. Called twice: once to let cext/mlir-python write
+:: the distribution component list, then again with DIST_ARGS pointing at the
+:: cache script that reads it, so the build and install are restricted to it.
+:: build.sh replays its cmake_args array for the same reason.
+:configure_llvm
+cmake -G Ninja ^
+  -S "%LLVM_MODERN_SRC%\llvm" ^
+  -B "%BUILD_ROOT%" ^
+  -DCMAKE_BUILD_TYPE=Release ^
+  -DCMAKE_INSTALL_PREFIX="%LLVM_MODERN_INSTALL%" ^
+  -DCMAKE_C_COMPILER=cl ^
+  -DCMAKE_CXX_COMPILER=cl ^
+  %LAUNCHER_ARGS% ^
+  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL ^
+  -DLLVM_ENABLE_PROJECTS=mlir ^
+  -DLLVM_TARGETS_TO_BUILD="NVPTX;Native" ^
+  -DMLIR_ENABLE_EXECUTION_ENGINE=ON ^
+  -DBUILD_SHARED_LIBS=OFF ^
+  -DLLVM_ENABLE_PIC=ON ^
+  -DLLVM_BUILD_TOOLS=OFF ^
+  -DLLVM_BUILD_EXAMPLES=OFF ^
+  -DLLVM_INCLUDE_TESTS=OFF ^
+  -DLLVM_INCLUDE_BENCHMARKS=OFF ^
+  -DLLVM_INCLUDE_DOCS=OFF ^
+  -DLLVM_ENABLE_ZLIB=OFF ^
+  -DLLVM_ENABLE_ZSTD=OFF ^
+  -DMLIR_ENABLE_BINDINGS_PYTHON=ON ^
+  -DMLIR_PYTHON_PACKAGE_PREFIX="numba_cuda_mlir._mlir" ^
+  -DCMAKE_CXX_FLAGS="-DMLIR_PYTHON_PACKAGE_PREFIX=numba_cuda_mlir._mlir. -DMLIR_USE_FALLBACK_TYPE_IDS=1" ^
+  -DMLIR_BINDINGS_PYTHON_INSTALL_PREFIX="python_packages/numba_cuda_mlir_mlir/numba_cuda_mlir/_mlir" ^
+  -DMLIR_BINDINGS_PYTHON_NB_DOMAIN=numba_cuda_mlir ^
+  -DMLIR_PYTHON_STUBGEN_ENABLED=OFF ^
+  -DLLVM_EXTERNAL_PROJECTS=numba_cuda_mlir_python ^
+  -DLLVM_EXTERNAL_NUMBA_CUDA_MLIR_PYTHON_SOURCE_DIR="%SRC_DIR%\src\cext\mlir-python" ^
+  -DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON ^
+  %DIST_ARGS% ^
+  -DPython_ROOT_DIR="%PREFIX%" ^
+  -DPython_EXECUTABLE="%PYTHON%" ^
+  -DPython_FIND_REGISTRY=NEVER ^
+  -DPython3_ROOT_DIR="%PREFIX%" ^
+  -DPython3_EXECUTABLE="%PYTHON%" ^
+  -DPython3_FIND_REGISTRY=NEVER ^
+  %FIND_ABI_ARGS%
+exit /b %errorlevel%
