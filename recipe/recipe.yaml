@@ -122,26 +122,34 @@ tests:
       imports:
         - numba_cuda_mlir
         - numba_cuda_mlir._mlir.ir
+        # Built only because this recipe enables MLIR_ENABLE_EXECUTION_ENGINE
+        # and a Native target; nothing else here would notice losing it.
+        - numba_cuda_mlir._mlir.execution_engine
       pip_check: true
   - script:
       - python -c "import numba_cuda_mlir; from numba_cuda_mlir import cuda"
-      # Ask the package which CAPI library it will dlopen and assert that it is
-      # the one we installed. A hardcoded name cannot catch a rename, and the
-      # path is only computed (os.path.join) at import time, so a mismatch
-      # otherwise stays silent until the first kernel compile.
-      - python -c "import os; from numba_cuda_mlir.lowering_utilities import llvm_utils as U; assert os.path.exists(U.MLIR_CAPI_LIB_PATH), U.MLIR_CAPI_LIB_PATH"
-      # Confirm the bundled native libraries are present and located.
+      # Load the library the package will actually dlopen and look up a symbol
+      # in it. Asserting the file exists proves only that; loading it also
+      # catches a library that will not load and, on Windows, a dropped
+      # /EXPORT of the LLVM C API. The path is computed at import time, so a
+      # rename otherwise stays silent until the first kernel compile.
+      - python -c "import ctypes; from numba_cuda_mlir.lowering_utilities import llvm_utils as U; L = ctypes.CDLL(U.MLIR_CAPI_LIB_PATH); L.LLVMContextCreate; L.mlirTranslateModuleToLLVMIR"
+      # Same for the LLVM 7 bridge, which every target below sm_100 loads.
+      # win-arm64 carries no LLVM 7 (see the host section).
+      - if: not (win and arm64)
+        then:
+          - python -c "import ctypes; from numba_cuda_mlir.tools import get_llvm70_capi_path; ctypes.CDLL(get_llvm70_capi_path()).llvm70_translate_gpu_module_from_op"
+      # One full compile end to end. The host JIT is the only path that runs
+      # without a GPU or a driver: compile_ptx queries the device even when cc
+      # is given, so it fails at cuInit here.
+      - python -c "from numba_cuda_mlir.experimental.host import host_jit; assert host_jit(lambda a, b: a * b + 1)(6, 7) == 43"
+      # Confirm the bundled LLVM 7 library is present and located.
       - if: linux
         then:
-          - python -c "import numba_cuda_mlir._mlir._mlir_libs as L, os; assert os.path.exists(os.path.join(os.path.dirname(L.__file__), 'libMLIRPythonCAPI-numba_cuda_mlir.so'))"
           - python -c "import numba_cuda_mlir, os; assert os.path.exists(os.path.join(os.path.dirname(numba_cuda_mlir.__file__), 'lib', 'libLLVM-7.so'))"
-      - if: win
+      - if: win and not arm64
         then:
-          - python -c "import numba_cuda_mlir._mlir._mlir_libs as L, os; assert os.path.exists(os.path.join(os.path.dirname(L.__file__), 'MLIRPythonCAPI-numba_cuda_mlir.dll'))"
-      # Not on win-arm64, which carries no LLVM 7 (see the host section).
-          - if: not arm64
-            then:
-              - python -c "import numba_cuda_mlir, os; assert os.path.exists(os.path.join(os.path.dirname(numba_cuda_mlir.__file__), 'lib', 'LLVM-C.dll'))"
+          - python -c "import numba_cuda_mlir, os; assert os.path.exists(os.path.join(os.path.dirname(numba_cuda_mlir.__file__), 'lib', 'LLVM-C.dll'))"
 
 about:
   homepage: https://github.com/NVIDIA/numba-cuda-mlir
