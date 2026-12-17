@@ -1,0 +1,14 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 503a453..8c2a53b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -36,6 +36,9 @@ add_custom_target(devinstall
+             "$<TARGET_FILE:_cext>"
+             "${CMAKE_SOURCE_DIR}/src/numba_cuda_mlir/$<TARGET_FILE_NAME:_cext>")
+
++if(NOT DLPACK_PATH AND DEFINED ENV{DLPACK_PATH})
++    set(DLPACK_PATH "$ENV{DLPACK_PATH}")
++endif()
+ if (DLPACK_PATH)
+     set(dlpack_INCLUDE_DIR "${DLPACK_PATH}/include/dlpack")
+     message(STATUS "Using local dlpack, include path: ${dlpack_INCLUDE_DIR}")

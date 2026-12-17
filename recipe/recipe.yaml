@@ -1,7 +1,7 @@
 schema_version: 1
 
 context:
-  version: "0.6.1"
+  version: "0.7.0"
   llvm_modern_commit: 3cbe75b1433a90a28db068d700b7effd2de8f401
 
 package:
@@ -10,12 +10,13 @@ package:
 
 source:
   - url: https://github.com/NVIDIA/numba-cuda-mlir/archive/refs/tags/v${{ version }}.tar.gz
-    sha256: 29a2e0e5751feee36f7e57cfc11115c98ed1907c21d58ac166e014c9202d3c7d
+    sha256: 5ea41ba304a4e18079b5ac3f095322b31cf7edc81f862c0aa8119d4469b5a656
     target_directory: src
     patches:
       - patches/pin-python-executable.patch
+      - patches/use-env-dlpack-path.patch
   - url: https://github.com/llvm/llvm-project/archive/${{ llvm_modern_commit }}.tar.gz
-    sha256: 442c70d3d2d33b93a7e787c0bd8db4b7eed76e6ed1cffb25c348a240add192d3
+    sha256: a2d6587b0793f7f6fb21c4607e6d86cd40377686f58162fbae5e206d2e24dfe2
     target_directory: llvm-modern-src
 
 build:
@@ -65,8 +66,10 @@ requirements:
     - ninja
     - if: unix
       then: make
-    - if: not (win and arm64)
-      then: sccache
+    - if: win
+      then:
+        - m2-bash
+        - m2-coreutils
   host:
     - python
     - pip
@@ -138,11 +141,16 @@ tests:
       - if: not (win and arm64)
         then:
           - python -c "import ctypes; from numba_cuda_mlir.tools import get_llvm70_capi_path; ctypes.CDLL(get_llvm70_capi_path()).llvm70_translate_gpu_module_from_op"
-      # One full compile end to end. The host JIT is the only path that runs
-      # without a GPU or a driver: compile_ptx queries the device even when cc
-      # is given, so it fails at cuInit here.
+      # Full compile end to end without a GPU or driver: host JIT exercises the
+      # Native target and ExecutionEngine; compile_ptx exercises the modern
+      # MLIR -> libNVVM path (sm_100) and, where LLVM 7 is built, the legacy
+      # MLIR -> LLVM 7 -> libNVVM path (sm_80).
       # Single-quoted: the lambda's "b: " would otherwise read as a mapping.
       - 'python -c "from numba_cuda_mlir.experimental.host import host_jit; assert host_jit(lambda a, b: a * b + 1)(6, 7) == 43"'
+      - 'python -c "from numba_cuda_mlir import cuda, types; exec(''def k(x):\n x[0] = x[0] + 1.0''); ptx, _ = cuda.compile_ptx(k, (types.float32[::1],), cc=(10, 0)); assert ''.target sm_100'' in ptx and ''.entry'' in ptx"'
+      - if: not (win and arm64)
+        then:
+          - 'python -c "from numba_cuda_mlir import cuda, types; exec(''def k(x):\n x[0] = x[0] + 1.0''); ptx, _ = cuda.compile_ptx(k, (types.float32[::1],), cc=(8, 0)); assert ''.target sm_80'' in ptx and ''.entry'' in ptx"'
       # Confirm the bundled LLVM 7 library is present and located.
       - if: linux
         then:
